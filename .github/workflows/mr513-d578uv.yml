@@ -1,0 +1,53 @@
+# Mr513 build for the AnyTone AT-D578UV (GD version): applies the Mr513
+# display patch (patches/mr513-compact.patch, committed in this fork) to
+# RadioFoundry core, then builds BOARD=d578uv with the Arm toolchain core
+# CI uses. The stock release workflow only builds boards marked
+# release = "stable"; d578uv is "testing", so this fork builds it here.
+# Delivery is two uploaded files: this workflow and the patch. CI does
+# the applying — no source files are edited by hand in the web UI.
+name: Mr513 D578UV
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    name: firmware (d578uv)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false # tools/checkout-submodules.sh: the runner image's copies, then the network
+          fetch-depth: 0
+      - name: Apply Mr513 patch
+        run: |
+          set -eu
+          git apply --check patches/mr513-compact.patch
+          git apply patches/mr513-compact.patch
+          git diff --stat
+      - name: third_party submodules
+        run: tools/checkout-submodules.sh
+      - name: Toolchain (Arm)
+        id: tc
+        uses: ./.github/actions/toolchain
+        with:
+          toolchain: arm
+      - name: Build BOARD=d578uv
+        env:
+          RUN: ${{ steps.tc.outputs.run }}
+        run: |
+          set -eu
+          $RUN make BOARD=d578uv -j"$(nproc)"
+          $RUN make BOARD=d578uv stack-check
+          ls -l build/d578uv/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mr513-d578uv-${{ github.sha }}
+          path: |
+            build/d578uv/*.bin
+          if-no-files-found: error
