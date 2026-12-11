@@ -23,10 +23,10 @@ Mr513 at a glance, sized for the 578's 160×128 screen:
 
 Newest first.
 
-## Unreleased — display fixes carried over from the DM-32UV Mr513
+## Display fixes carried over from the DM-32UV Mr513 — December 11, 2026
 
-Not yet built or tested; this section moves under a dated heading only
-after a green build.
+Builds #3 and #4 completed green on December 11, 2026. Not yet flashed
+or tested on a radio.
 
 - Large text now stays in Mr513: big name card, target a step up,
   secondary rows trimmed. Dual panes go large too.
@@ -74,8 +74,8 @@ contrast, and meter feel are unverified.
 
 - Not yet tested on hardware; layout and contrast may need tuning after the
   first flash.
-- Fallback screens (lock, scan, entry, hotspot, denied TX, large text) keep
-  their stock layout, drawn in Mr513 colors.
+- Remaining fallback screens (scan, entry) keep their stock layout, drawn
+  in Mr513 colors.
 - Upstream GD support is testing-grade; separate core bugs from Mr513 bugs
   by testing the Default style first.
 
