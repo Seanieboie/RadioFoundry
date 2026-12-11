@@ -23,6 +23,23 @@ Mr513 at a glance, sized for the 578's 160×128 screen:
 
 Newest first.
 
+## Unreleased — display fixes carried over from the DM-32UV Mr513
+
+Not yet built or tested; this section moves under a dated heading only
+after a green build.
+
+- Large text now stays in Mr513: big name card, target a step up,
+  secondary rows trimmed. Dual panes go large too.
+- Transmit-denied stays in the cards with amber accents and the reason
+  on the name card (dual: amber pane, NO badge). Locked keeps the cards
+  with an amber accent.
+- The hotspot screen is carded in Mr513 (state card, frequency bar,
+  last call). No menu entries added or moved.
+- P25 NAC reads `---` when none is heard and `ANY` for any-NAC, never
+  `000`/`F7E`, on the Mr513 chips and the stock home chips.
+- The Visual style row dims under the Night and High-contrast themes,
+  which stand Mr513 down, instead of looking active.
+
 ## First build — December 10, 2026
 
 - **Mr513 compact introduced** for the D578UV: the DM-32UV Mr513 look scaled
