@@ -1,7 +1,8 @@
 diff --git a/core/settings/settings.h b/core/settings/settings.h
+index a8e18bb..11811fd 100644
 --- a/core/settings/settings.h
 +++ b/core/settings/settings.h
-@@ -258,7 +258,8 @@
+@@ -258,7 +258,8 @@ typedef struct {
  	uint8_t sig_fm[3];
  	uint8_t bt_off;			// Settings > Connections > Bluetooth off (board_bt_enable; was reserved11[0]: an
  					// older record reads 0, on, as before)
@@ -11,189 +12,23 @@ diff --git a/core/settings/settings.h b/core/settings/settings.h
  	// DMR AES: the end of the MI positions reserved for our overs (dmrAesSeq_t, dmr-voice.md 5.1; appended: an older
  	// record reads 0, no position yet). A restart starts here, past every position sent
  	uint32_t aes_mi_res;
-@@ -425,6 +426,10 @@
- #define SETTINGS_UI_HEAR_ALL		0x20u	// hear all on whenever a DMR channel is selected
+@@ -426,6 +427,10 @@ static inline void settings_set_tones_off(settings_t *s, uint8_t off)
  #define SETTINGS_UI_NO_VIBRATE		0x40u	// vibrate for alerts off (0 = on: older records keep it on)
  #define SETTINGS_UI_DUAL_TALK_BACK	0x80u	// dual watch: after a call on the other channel, PTT talks there a while
-+
+ 
 +// settings_t.reserved11 bit 0: the Mr513 visual style (Settings > Display > Visual style;
 +// core/ui/card_home_compact.inc). 0 = Default, as an older record reads
 +#define SETTINGS_STYLE_MR513		0x01u
- 
++
  // The vocoder's mic options in settings_t.accent bits 6-7: no byte was left for them, and a record from before reads
  // as 0, noise reduction on and AGC off
-diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
---- a/core/ui/ui_svc.h
-+++ b/core/ui/ui_svc.h
-@@ -464,6 +464,7 @@
- 	// UI_SIG_STEP(event, step, Hz, ms). Write only
- 	UI_SET_SIG_STEP,
- 	UI_SET_BLUETOOTH,	// use the Bluetooth module or ignore it, powered either way (CONFIG_BT_PTT; bt_off inverted)
-+	UI_SET_STYLE,		// the visual style, UI_STYLE_* (Settings > Display; settings_t.reserved11 bit 0)
- 	UI_SET_COUNT
- } ui_setting_t;
- 
-@@ -475,6 +476,8 @@
- 	UI_ACCENT_DEFAULT, UI_ACCENT_RED, UI_ACCENT_ORANGE, UI_ACCENT_YELLOW, UI_ACCENT_TEAL, UI_ACCENT_BLUE,
- 	UI_ACCENT_PURPLE, UI_ACCENT_PINK, UI_ACCENT_COUNT
- };
-+// UI_SET_STYLE values: the stock screens, or Mr513 (dark green cards; card_home_compact.inc)
-+enum { UI_STYLE_DEFAULT, UI_STYLE_MR513, UI_STYLE_COUNT };
- int32_t ui_svc_setting_get(uint8_t id);
- bool ui_svc_setting_set(uint8_t id, int32_t value);
- // The RAM table behind the stub (defaults until set): for the settings no package stores
-diff --git a/core/ui/ui_screens.h b/core/ui/ui_screens.h
---- a/core/ui/ui_screens.h
-+++ b/core/ui/ui_screens.h
-@@ -199,6 +199,9 @@
- // Color displays (Settings > Display): the highlight color (UI_ACCENT_*, ui_svc.h) for list and tile focus and Home's
- // channel number, and whether the status strip is filled with it. Both re-apply the theme's colors
- void ui_accent_set(uint8_t accent);
-+// The visual style (UI_STYLE_*, ui_svc.h): Mr513 recolors the stock palette and draws its own
-+// compact Home/dual screens on 160-class panels (card_home_compact.inc)
-+void ui_style_set(uint8_t style);
- void ui_strip_set(bool filled);
- 
- // Pick fonts and place the regions; call after gfx_init
-diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
---- a/core/ui/ui_svc_storage.c
-+++ b/core/ui/ui_svc_storage.c
-@@ -326,6 +326,8 @@
- 		return SETTINGS_FIELD(accent) & SETTINGS_ACCENT_COLOR;
- 	case UI_SET_STRIP:
- 		return (SETTINGS_FIELD(accent) & SETTINGS_ACCENT_PLAIN) == 0;
-+	case UI_SET_STYLE:
-+		return (SETTINGS_FIELD(reserved11) & SETTINGS_STYLE_MR513) != 0;
- 	case UI_SET_UPDOWN_HOME:
- 		return settings_updown_home_of(SETTINGS_FIELD(updown_home));
- 	case UI_SET_LABEL_FIRST:
-@@ -502,6 +504,7 @@
- 	case UI_SET_THEME:
- 	case UI_SET_ACCENT:
- 	case UI_SET_STRIP:
-+	case UI_SET_STYLE:
- 	case UI_SET_UPDOWN_HOME:
- 	case UI_SET_LOW_BATTERY:
- 	case UI_SET_AUTO_OFF_MIN:
-@@ -511,6 +514,9 @@
- 		} else if (id == UI_SET_ACCENT) {
- 			st->accent = (uint8_t)((st->accent & ~SETTINGS_ACCENT_COLOR) |
- 					       clamp16(value, 0, SETTINGS_ACCENT_COLOR));
-+		} else if (id == UI_SET_STYLE) {
-+			st->reserved11 = (uint8_t)(value ? st->reserved11 | SETTINGS_STYLE_MR513 :
-+						   st->reserved11 & ~SETTINGS_STYLE_MR513);
- 		} else if (id == UI_SET_STRIP) {
- 			st->accent = (uint8_t)(value ? st->accent & ~SETTINGS_ACCENT_PLAIN : st->accent | SETTINGS_ACCENT_PLAIN);
- 		} else if (id == UI_SET_UPDOWN_HOME) {
-diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
---- a/core/ui/ui_app.c
-+++ b/core/ui/ui_app.c
-@@ -2010,7 +2010,7 @@
- 	static const uint8_t ui_ids[] = { UI_SET_HINTS, UI_SET_LARGE_TEXT, UI_SET_AUTO_LOCK_S, UI_SET_BRIGHTNESS,
- 					  UI_SET_ALIAS_SHOW, UI_SET_PTT_LOCKED, UI_SET_HEAR_ALL_DEFAULT, UI_SET_MESSAGE_TONE,
- 					  UI_SET_UPDOWN_HOME, UI_SET_LABEL_FIRST, UI_SET_LOW_BATTERY, UI_SET_AUTO_OFF_MIN, UI_SET_THEME, UI_SET_ACCENT,
--					  UI_SET_STRIP, UI_SET_VIBRATE, UI_SET_VOLUME, UI_SET_LANGUAGE,
-+					  UI_SET_STRIP, UI_SET_STYLE, UI_SET_VIBRATE, UI_SET_VOLUME, UI_SET_LANGUAGE,
- 					  UI_SET_KNOB_WHEN_LOCKED,
- #if CONFIG_DUAL_WATCH
- 					  UI_SET_DUAL_TALK_BACK,
-@@ -2111,6 +2111,9 @@
- 		break;
- 	case UI_SET_STRIP:
- 		ui_strip_set(v != 0);
-+		break;
-+	case UI_SET_STYLE:
-+		ui_style_set((uint8_t)v);
- 		break;
- 	case UI_SET_LANGUAGE:
- 		if (!lang_set(lang_find(v)))
-diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
---- a/core/ui/ui_menus.c
-+++ b/core/ui/ui_menus.c
-@@ -6625,6 +6625,9 @@
- 	TRN(SET_VALUE_ACCENT_ORANGE, "Orange"), TRN(SET_VALUE_ACCENT_YELLOW, "Yellow"),
- 	TRN(SET_VALUE_ACCENT_TEAL, "Teal"), TRN(SET_VALUE_ACCENT_LIGHT_BLUE, "Light blue"),
- 	TRN(SET_VALUE_ACCENT_PURPLE, "Purple"), TRN(SET_VALUE_ACCENT_PINK, "Pink") };
-+// The visual style: Default, then Mr513 (never translated, like a name)
-+static const int16_t v_style[] = { UI_STYLE_DEFAULT, UI_STYLE_MR513 };
-+static const tr_id_t n_style[] = { TRN(VALUE_DEFAULT, "Default"), TRX(SET_VALUE_STYLE_MR513, "Mr513") };
- #endif
- static const int16_t v_tot[] = { 0, 30, 60, 120, 180, 300, 600 };
- static const tr_id_t n_tot[] = { TRN(VALUE_OFF, "Off"), TRX(VALUE_30_S, "30 s"), TRN(VALUE_1_MIN, "1 min"),
-@@ -6869,6 +6872,7 @@
- 		n_backlight),
- #if CONFIG_UI_COLOR	// a radio whose only screen is monochrome has no colors to set: no rows for them
- 	LIST(TRN(SET_LABEL_THEME, "Theme"), "contrast", UI_SET_THEME, v_theme, n_theme),
-+	LIST(TRX(SET_LABEL_VISUAL_STYLE, "Visual style"), "style mr513 cards", UI_SET_STYLE, v_style, n_style),
- 	LIST(TRN(SET_LABEL_HIGHLIGHT_COLOR, "Highlight color"), "accent", UI_SET_ACCENT, v_accent, n_accent),
- 	TOGGLE(TRN(SET_LABEL_FILLED_STATUS_BAR, "Filled status bar"), "top line", UI_SET_STRIP),
- #endif
-@@ -7557,6 +7561,7 @@
- 	case UI_SET_THEME:
- 	case UI_SET_ACCENT:
- 	case UI_SET_STRIP:
-+	case UI_SET_STYLE:
- 		if (board.display != NULL && board.display->bpp == 1)
- 			return TR(SET_WHY_COLOR_SCREENS_ONLY, "Colors are for color screens");
- 		// Night shows red only: its highlight is always its own red (ui_screens.c accent_apply)
-diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
---- a/core/ui/ui_screens.c
-+++ b/core/ui/ui_screens.c
-@@ -26,6 +26,8 @@
- 
- static uint8_t ui_accent;	// UI_ACCENT_*
- static bool ui_strip_fill;
-+static uint8_t ui_style;	// UI_STYLE_* (card_home_compact.inc)
-+static void ch_theme_apply(void);
- 
- // The highlight color over the theme's own (Settings > Display), one shade per color for both the filled status strip
- // (reverse video: the color as background, text and icons black) and the focus highlight (black text), so the two
-@@ -151,6 +153,13 @@
- 	}
- 	ui_col.idle_fg = ui_col.pill_fg;
- 	accent_apply();
-+	ch_theme_apply();	// Mr513: the style's palette over the theme's
-+}
-+
-+void ui_style_set(uint8_t style)
-+{
-+	ui_style = style < UI_STYLE_COUNT ? style : UI_STYLE_DEFAULT;
-+	ui_theme_set(ui_theme);
- }
- 
- uint8_t ui_theme_get(void)
-@@ -2485,6 +2494,8 @@
- 	gfx_text(f, 0, y, fit, v->state == RS_TX ? ui_col.tx : v->state == RS_RX ? ui_col.rx : ui_col.fg);
- }
- 
-+#include "card_home_compact.inc"
-+
- void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
- {
- #if CONFIG_DUAL_WATCH
-@@ -2493,6 +2504,8 @@
- 		return;
- 	}
- #endif
-+	if (ch_home(v, s))
-+		return;
- #if CONFIG_DMR
- 	ui_st_dmr_off = s->dmr_off;
- 	if (dmr_call_screen(v)) {
-@@ -3040,6 +3053,8 @@
- 
- void ui_draw_home_dual(const radio_view_t *v, const ui_state_t *s)
- {
-+	if (ch_home_dual(v, s))
-+		return;
- 	const ui_layout_t *L = &ui_layout;
- 	int w = gfx_width();
- 	gfx_clear(ui_col.bg);
+ #define SETTINGS_AUDIO_NO_NOISE_REDUCTION	0x40u	// the vocoder's mic noise reduction off (DMR TX)
 diff --git a/core/ui/card_home_compact.inc b/core/ui/card_home_compact.inc
 new file mode 100644
+index 0000000..e1e00bf
 --- /dev/null
 +++ b/core/ui/card_home_compact.inc
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,386 @@
 +// SPDX-License-Identifier: MIT
 +// Mr513 compact display style for 160x128 panels (AnyTone AT-D578UV): dark green
 +// cards, bright green accents, white text. Original code for Sean's fork
@@ -303,9 +138,9 @@ new file mode 100644
 +static bool __attribute__((noinline)) ch_home(const radio_view_t *v,
 +					      const ui_state_t *s)
 +{
-+	if (!ch_enabled() || s->large_text || s->entry || s->scanning ||
-+	    v->hotspot || v->state == RS_TX_DENIED)
++	if (!ch_enabled() || s->entry || s->scanning)
 +		return false;
++	bool denied = v->state == RS_TX_DENIED;
 +	const ui_layout_t *L = &ui_layout;
 +	int w = gfx_width();
 +	bool tx = v->state == RS_TX;
@@ -314,6 +149,42 @@ new file mode 100644
 +
 +	gfx_clear(CH_BG);
 +	int y = ui_draw_top(v, s, NULL, NULL);
++
++	if (s->large_text) {
++		// Large text: the name as large as fits in its card, the target
++		// a step up, secondary rows trimmed rather than text shrunk
++		const char *lname = v->ch.name;
++		color_t lc = tx ? CH_TX : CH_FG;
++#if CONFIG_DMR
++		if (rx && v->ch.mode == RADIO_MODE_DMR && v->dmr.call.src_name[0]) {
++			lname = v->dmr.call.src_name;
++			lc = CH_BRIGHT;
++		}
++#endif
++		int room = (L->hint_y - y - 18) / 2;
++		const font_t *lf = L->large->h <= room ? L->large : L->medium;
++		ch_card(2, y + 1, w - 4, room, denied || s->locked ? CH_WARN :
++			tx ? CH_TX : rx ? CH_BRIGHT : CH_EDGE);
++		gfx_text_fit(lf, lname, w - 12, ch_fit, sizeof ch_fit);
++		ch_text_c(lf, w / 2, y + 1 + (room - lf->h) / 2, ch_fit, lc);
++		y += room + 3;
++		if (denied)
++			ui_deny_text(v, v->tx_deny, ch_buf, sizeof ch_buf);
++		else {
++			sb_init(&b, ch_buf, sizeof ch_buf);
++			sb_str(&b, mode_word(v));
++			sb_chr(&b, ' ');
++			sb_freq(&b, tx ? v->ch.tx_hz : v->ch.rx_hz);
++		}
++		gfx_text_fit(L->medium, ch_buf, w - 8, ch_fit, sizeof ch_fit);
++		ch_text_c(L->medium, w / 2, y, ch_fit,
++			  denied ? CH_WARN : tx ? CH_TX : rx ? CH_BRIGHT : CH_DIM);
++		y += L->medium->h + 3;
++		ch_meter(10, y, w - 20, v->rssi_dbm, tx ? CH_TX : CH_BRIGHT);
++		ui_draw_banner(s);
++		ui_draw_bottom(s, home_hint(v, s));
++		return true;
++	}
 +
 +	// Zone line, dim, with channel position right
 +	const char *zone = v->vfo ? "VFO" : v->zone_name;
@@ -340,10 +211,14 @@ new file mode 100644
 +	}
 +#endif
 +	int card_h = L->medium->h + L->small->h + 4;
-+	ch_card(2, y, w - 4, card_h, tx ? CH_TX : rx ? CH_BRIGHT : CH_EDGE);
++	ch_card(2, y, w - 4, card_h, denied || s->locked ? CH_WARN :
++		tx ? CH_TX : rx ? CH_BRIGHT : CH_EDGE);
 +	const font_t *nf = L->medium;	// 8x16: 18 chars at 160 px
 +	gfx_text_fit(nf, name, w - 12, ch_fit, sizeof ch_fit);
 +	ch_text_c(nf, w / 2, y + 2, ch_fit, name_c);
++	if (denied)
++		ui_deny_text(v, v->tx_deny, ch_buf, sizeof ch_buf);
++	else {
 +	sb_init(&b, ch_buf, sizeof ch_buf);
 +#if CONFIG_DMR
 +	if (v->ch.mode == RADIO_MODE_DMR && v->dmr.target_id) {
@@ -359,6 +234,7 @@ new file mode 100644
 +		sb_str(&b, mode_word(v));
 +		sb_chr(&b, ' ');
 +		sb_str(&b, ui_power_name(v->power, v->ch.tx_hz));
++	}
 +	}
 +	gfx_text_fit(L->small, ch_buf, w - 12, ch_fit, sizeof ch_fit);
 +	ch_text_c(L->small, w / 2, y + 2 + L->medium->h, ch_fit, CH_DIM);
@@ -393,6 +269,12 @@ new file mode 100644
 +		sb_str(&b, mode_word(v));
 +		sb_chr(&b, ' ');
 +		sb_str(&b, ui_power_name(v->power, v->ch.tx_hz));
++#if CONFIG_P25
++		if (v->ch.mode == RADIO_MODE_P25) {
++			sb_str(&b, " NAC ");
++			sb_nac(&b, v->p25.rx_nac);
++		}
++#endif
 +	}
 +	gfx_text(L->small, 2, y, ch_buf, CH_DIM);
 +	int mw = w / 2;
@@ -413,18 +295,19 @@ new file mode 100644
 +	int w = gfx_width();
 +	bool sel = s->dual.sel == i;
 +	bool tx = v->state == RS_TX && sel;
++	bool denied = v->state == RS_TX_DENIED && sel;
 +	bool rx = !tx && p->rx;
 +	sbuf_t b;
 +
-+	ch_card(2, y, w - 4, h, tx ? CH_TX : rx ? CH_BRIGHT :
-+		sel ? CH_BRIGHT : CH_EDGE);
++	ch_card(2, y, w - 4, h, denied || (s->locked && sel) ? CH_WARN :
++		tx ? CH_TX : rx ? CH_BRIGHT : sel ? CH_BRIGHT : CH_EDGE);
 +	// Letter tag + PTT/TX/RX word
 +	gfx_text(L->medium, 6, y + 2, i ? "B" : "A",
 +		 sel ? CH_BRIGHT : CH_DIM);
-+	const char *word = tx ? "TX" : rx ? "RX" : sel ? "PTT" : "";
++	const char *word = denied ? "NO" : tx ? "TX" : rx ? "RX" : sel ? "PTT" : "";
 +	if (word[0])
 +		gfx_text(L->small, w - 6 - gfx_text_width(L->small, word),
-+			 y + 4, word, tx ? CH_TX : CH_BRIGHT);
++			 y + 4, word, denied ? CH_WARN : tx ? CH_TX : CH_BRIGHT);
 +	// Name (caller on RX), then frequency + detail
 +	const char *name = rx && p->caller[0] ? p->caller : p->name;
 +	if (p->vfo && !rx) {
@@ -432,15 +315,17 @@ new file mode 100644
 +		sb_freq(&b, p->rx_hz);
 +		name = ch_buf;
 +	}
-+	gfx_text_fit(L->medium, name, w - 44, ch_fit, sizeof ch_fit);
-+	gfx_text(L->medium, 6 + L->medium->w + 4, y + 2, ch_fit,
++	const font_t *nf = s->large_text && h >= L->large->h + L->small->h + 6 ?
++		L->large : L->medium;
++	gfx_text_fit(nf, name, w - 44, ch_fit, sizeof ch_fit);
++	gfx_text(nf, 6 + L->medium->w + 4, y + 2, ch_fit,
 +		 tx ? CH_TX : rx ? CH_BRIGHT : CH_FG);
 +	sb_init(&b, ch_buf, sizeof ch_buf);
 +	sb_freq(&b, tx ? v->ch.tx_hz : p->rx_hz);
 +	sb_chr(&b, ' ');
 +	sb_str(&b, p->target[0] ? p->target : p->detail);
 +	gfx_text_fit(L->small, ch_buf, w - 12, ch_fit, sizeof ch_fit);
-+	gfx_text(L->small, 6, y + 4 + L->medium->h, ch_fit, CH_DIM);
++	gfx_text(L->small, 6, y + h - L->small->h - 2, ch_fit, CH_DIM);
 +	if (tx) {
 +		sb_init(&b, ch_buf, sizeof ch_buf);
 +		sb_mmss(&b, v->tx_elapsed_ms / 1000u);
@@ -452,8 +337,7 @@ new file mode 100644
 +static bool __attribute__((noinline)) ch_home_dual(const radio_view_t *v,
 +						   const ui_state_t *s)
 +{
-+	if (!ch_enabled() || s->large_text || s->entry ||
-+	    v->state == RS_TX_DENIED)
++	if (!ch_enabled() || s->entry)
 +		return false;
 +	const ui_layout_t *L = &ui_layout;
 +	gfx_clear(CH_BG);
@@ -468,3 +352,288 @@ new file mode 100644
 +	return true;
 +}
 +#endif
++
++#if CONFIG_HOTSPOT
++// Hotspot in the same cards: state word card, frequency bar, last-call chips.
++// Auto-started hotspot only; no Tools entry is added or moved.
++static bool __attribute__((noinline)) ch_hotspot(const radio_view_t *v,
++						 const hotspot_view_t *h,
++						 const ui_state_t *s)
++{
++	if (!ch_enabled())
++		return false;
++	const ui_layout_t *L = &ui_layout;
++	int w = gfx_width();
++	sbuf_t b;
++	gfx_clear(CH_BG);
++	int y = draw_top_as(v, h->transmitting ? RS_TX :
++			    h->receiving ? RS_RX : RS_IDLE, s,
++			    TR(TITLE_HOTSPOT, "Hotspot"), NULL) + 1;
++	const char *word = !h->running ? TR(HOTSPOT_STATE_STARTING, "STARTING") :
++		h->transmitting ? TR(HOTSPOT_STATE_TX_NET, "TX NET") :
++		h->receiving ? TR(HOTSPOT_STATE_RX_RF, "RX RF") :
++		TR(HOTSPOT_STATE_READY, "READY");
++	color_t wc = h->transmitting ? CH_TX : h->receiving ? CH_BRIGHT : CH_FG;
++	int card_h = L->large->h + L->small->h + 6;
++	ch_card(2, y, w - 4, card_h, wc == CH_FG ? CH_EDGE : wc);
++	const font_t *wf = gfx_text_width(L->large, word) <= w - 12 ?
++		L->large : L->medium;
++	gfx_text_fit(wf, word, w - 12, ch_fit, sizeof ch_fit);
++	ch_text_c(wf, w / 2, y + 2, ch_fit, wc);
++	sb_init(&b, ch_buf, sizeof ch_buf);
++	sb_str(&b, "CC");
++	sb_u32(&b, h->cc, 1);
++	sb_chr(&b, ' ');
++	sb_str(&b, ui_power_name(v->hotspot ? v->hs_power : v->power,
++				 h->tx_hz != 0 ? h->tx_hz : v->ch.tx_hz));
++	ch_text_c(L->small, w / 2, y + 4 + L->large->h, ch_buf, CH_DIM);
++	y += card_h + 3;
++	if (h->rx_hz == 0) {
++		gfx_text_fit(L->medium, TR(HOTSPOT_BODY_NO_FREQUENCY,
++					   "No frequency yet"),
++			     w - 8, ch_fit, sizeof ch_fit);
++		ch_text_c(L->medium, w / 2, y, ch_fit, CH_DIM);
++	} else
++		ch_freq_bar(y, h->rx_hz == h->tx_hz ? "HS" : "RX", h->rx_hz,
++			    h->receiving ? CH_BRIGHT : CH_EDGE, CH_FG, NULL);
++	y += L->medium->h + 5;
++	sb_init(&b, ch_buf, sizeof ch_buf);
++	if (h->src != 0) {
++		sb_str(&b, h->from_net ? TR(HOTSPOT_BODY_FROM_NET, "Net ") : "RF ");
++		sb_u32(&b, h->src, 1);
++		sb_str(&b, " " GLYPH_ARROW " ");
++		if (h->group)
++			sb_str(&b, "TG ");
++		sb_u32(&b, h->dst, 1);
++	} else
++		sb_str(&b, TR(HOTSPOT_EMPTY_NO_CALLS, "No calls yet"));
++	gfx_text_fit(L->small, ch_buf, w - 8, ch_fit, sizeof ch_fit);
++	ch_text_c(L->small, w / 2, y, ch_fit, h->src ? CH_FG : CH_DIM);
++	ui_draw_hint(s->toast != NULL ? s->toast :
++		     TR(HOTSPOT_HINT_OK_STOPS, "OK stop hotspot"),
++		     s->toast != NULL);
++	return true;
++}
++#endif
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index d33ad28..58ea804 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -2010,7 +2010,7 @@ void ui_app_init(void)
+ 	static const uint8_t ui_ids[] = { UI_SET_HINTS, UI_SET_LARGE_TEXT, UI_SET_AUTO_LOCK_S, UI_SET_BRIGHTNESS,
+ 					  UI_SET_ALIAS_SHOW, UI_SET_PTT_LOCKED, UI_SET_HEAR_ALL_DEFAULT, UI_SET_MESSAGE_TONE,
+ 					  UI_SET_UPDOWN_HOME, UI_SET_LABEL_FIRST, UI_SET_LOW_BATTERY, UI_SET_AUTO_OFF_MIN, UI_SET_THEME, UI_SET_ACCENT,
+-					  UI_SET_STRIP, UI_SET_VIBRATE, UI_SET_VOLUME, UI_SET_LANGUAGE,
++					  UI_SET_STRIP, UI_SET_STYLE, UI_SET_VIBRATE, UI_SET_VOLUME, UI_SET_LANGUAGE,
+ 					  UI_SET_KNOB_WHEN_LOCKED,
+ #if CONFIG_DUAL_WATCH
+ 					  UI_SET_DUAL_TALK_BACK,
+@@ -2112,6 +2112,9 @@ void ui_apply_setting(uint8_t id, int32_t v)
+ 	case UI_SET_STRIP:
+ 		ui_strip_set(v != 0);
+ 		break;
++	case UI_SET_STYLE:
++		ui_style_set((uint8_t)v);
++		break;
+ 	case UI_SET_LANGUAGE:
+ 		if (!lang_set(lang_find(v)))
+ 			lang_set(LANG_ENGLISH);	// a language this image was built without
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 395d0c2..95cb310 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -6625,6 +6625,9 @@ static const tr_id_t n_accent[] = { TRN(VALUE_DEFAULT, "Default"), TRN(SET_VALUE
+ 	TRN(SET_VALUE_ACCENT_ORANGE, "Orange"), TRN(SET_VALUE_ACCENT_YELLOW, "Yellow"),
+ 	TRN(SET_VALUE_ACCENT_TEAL, "Teal"), TRN(SET_VALUE_ACCENT_LIGHT_BLUE, "Light blue"),
+ 	TRN(SET_VALUE_ACCENT_PURPLE, "Purple"), TRN(SET_VALUE_ACCENT_PINK, "Pink") };
++// The visual style: Default, then Mr513 (never translated, like a name)
++static const int16_t v_style[] = { UI_STYLE_DEFAULT, UI_STYLE_MR513 };
++static const tr_id_t n_style[] = { TRN(VALUE_DEFAULT, "Default"), TRX(SET_VALUE_STYLE_MR513, "Mr513") };
+ #endif
+ static const int16_t v_tot[] = { 0, 30, 60, 120, 180, 300, 600 };
+ static const tr_id_t n_tot[] = { TRN(VALUE_OFF, "Off"), TRX(VALUE_30_S, "30 s"), TRN(VALUE_1_MIN, "1 min"),
+@@ -6869,6 +6872,7 @@ static const set_item_t s_display[] = {
+ 		n_backlight),
+ #if CONFIG_UI_COLOR	// a radio whose only screen is monochrome has no colors to set: no rows for them
+ 	LIST(TRN(SET_LABEL_THEME, "Theme"), "contrast", UI_SET_THEME, v_theme, n_theme),
++	LIST(TRX(SET_LABEL_VISUAL_STYLE, "Visual style"), "style mr513 cards", UI_SET_STYLE, v_style, n_style),
+ 	LIST(TRN(SET_LABEL_HIGHLIGHT_COLOR, "Highlight color"), "accent", UI_SET_ACCENT, v_accent, n_accent),
+ 	TOGGLE(TRN(SET_LABEL_FILLED_STATUS_BAR, "Filled status bar"), "top line", UI_SET_STRIP),
+ #endif
+@@ -7557,9 +7561,17 @@ static const char *set_why_not(const set_item_t *s)
+ 	case UI_SET_THEME:
+ 	case UI_SET_ACCENT:
+ 	case UI_SET_STRIP:
++	case UI_SET_STYLE:
+ 		if (board.display != NULL && board.display->bpp == 1)
+ 			return TR(SET_WHY_COLOR_SCREENS_ONLY, "Colors are for color screens");
+-		// Night shows red only: its highlight is always its own red (ui_screens.c accent_apply)
++		// Night shows red only: its highlight is always its own red (ui_screens.c accent_apply).
++		// Night and High contrast stand the visual style down too (ui_screens.c ch_theme_apply),
++		// so its row dims instead of looking active
++		if (s->id == UI_SET_STYLE &&
++		    (ui_svc_setting_get(UI_SET_THEME) == UI_THEME_NIGHT ||
++		     ui_svc_setting_get(UI_SET_THEME) == UI_THEME_HIGH_CONTRAST))
++			return TR(SET_WHY_THEME_OVERRIDES_STYLE,
++				  "This theme overrides the visual style");
+ 		return s->id == UI_SET_ACCENT && ui_svc_setting_get(UI_SET_THEME) == UI_THEME_NIGHT ?
+ 			TR(SET_WHY_NIGHT_RED_ONLY, "Night theme: red only") : NULL;
+ 	case UI_SET_MIC_GAIN:
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index 1d4f81b..51122fe 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -26,6 +26,8 @@ static uint8_t ui_theme;
+ 
+ static uint8_t ui_accent;	// UI_ACCENT_*
+ static bool ui_strip_fill;
++static uint8_t ui_style;	// UI_STYLE_* (card_home_compact.inc)
++static void ch_theme_apply(void);
+ 
+ // The highlight color over the theme's own (Settings > Display), one shade per color for both the filled status strip
+ // (reverse video: the color as background, text and icons black) and the focus highlight (black text), so the two
+@@ -151,6 +153,13 @@ void ui_theme_set(uint8_t theme)
+ 	}
+ 	ui_col.idle_fg = ui_col.pill_fg;
+ 	accent_apply();
++	ch_theme_apply();	// Mr513: the style's palette over the theme's
++}
++
++void ui_style_set(uint8_t style)
++{
++	ui_style = style < UI_STYLE_COUNT ? style : UI_STYLE_DEFAULT;
++	ui_theme_set(ui_theme);
+ }
+ 
+ uint8_t ui_theme_get(void)
+@@ -1029,6 +1038,19 @@ static void home_entry_text(const ui_state_t *s, char *buf, size_t len)
+ 
+ #if CONFIG_DMR
+ static void draw_talk_dmr(const radio_view_t *v, bool label_first);
++#if CONFIG_P25
++// A NAC as read on screen: none heard is ---, any-NAC is ANY, never 000/F7E
++static void sb_nac(sbuf_t *b, uint16_t nac)
++{
++	if (nac == 0)
++		sb_str(b, "---");
++	else if (nac == 0xF7E)
++		sb_str(b, "ANY");
++	else
++		sb_hex(b, nac, 3);
++}
++#endif
++
+ static void draw_chips_dmr(const radio_view_t *v, const ui_state_t *s);
+ #endif
+ 
+@@ -1285,7 +1307,7 @@ static void draw_chips(const radio_view_t *v, const ui_state_t *s)
+ #if CONFIG_P25
+ 		sb_init(&b, buf, sizeof buf);
+ 		sb_str(&b, "NAC ");
+-		sb_hex(&b, v->p25.rx_nac, 3);
++		sb_nac(&b, v->p25.rx_nac);
+ 		if (x + gfx_text_width(f, buf) <= w)
+ 			gfx_text(f, x, y, buf, ui_col.fg);
+ #endif
+@@ -2485,6 +2507,8 @@ static void draw_home_large(const radio_view_t *v, const ui_state_t *s)
+ 	gfx_text(f, 0, y, fit, v->state == RS_TX ? ui_col.tx : v->state == RS_RX ? ui_col.rx : ui_col.fg);
+ }
+ 
++#include "card_home_compact.inc"
++
+ void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
+ {
+ #if CONFIG_DUAL_WATCH
+@@ -2493,6 +2517,8 @@ void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
+ 		return;
+ 	}
+ #endif
++	if (ch_home(v, s))
++		return;
+ #if CONFIG_DMR
+ 	ui_st_dmr_off = s->dmr_off;
+ 	if (dmr_call_screen(v)) {
+@@ -3040,6 +3066,8 @@ static void __attribute__((noinline)) dual_choose(int avail, int gap, dual_fit_t
+ 
+ void ui_draw_home_dual(const radio_view_t *v, const ui_state_t *s)
+ {
++	if (ch_home_dual(v, s))
++		return;
+ 	const ui_layout_t *L = &ui_layout;
+ 	int w = gfx_width();
+ 	gfx_clear(ui_col.bg);
+@@ -3640,6 +3668,8 @@ void ui_draw_volume(const radio_view_t *v, const ui_state_t *s)
+ #if CONFIG_HOTSPOT
+ void ui_draw_hotspot(const radio_view_t *v, const hotspot_view_t *h, const ui_state_t *s)
+ {
++	if (ch_hotspot(v, h, s))
++		return;
+ 	const ui_layout_t *L = &ui_layout;
+ 	int w = gfx_width();
+ 	char buf[48];
+diff --git a/core/ui/ui_screens.h b/core/ui/ui_screens.h
+index 337c698..ea9da13 100644
+--- a/core/ui/ui_screens.h
++++ b/core/ui/ui_screens.h
+@@ -199,6 +199,9 @@ uint8_t ui_theme_get(void);
+ // Color displays (Settings > Display): the highlight color (UI_ACCENT_*, ui_svc.h) for list and tile focus and Home's
+ // channel number, and whether the status strip is filled with it. Both re-apply the theme's colors
+ void ui_accent_set(uint8_t accent);
++// The visual style (UI_STYLE_*, ui_svc.h): Mr513 recolors the stock palette and draws its own
++// compact Home/dual screens on 160-class panels (card_home_compact.inc)
++void ui_style_set(uint8_t style);
+ void ui_strip_set(bool filled);
+ 
+ // Pick fonts and place the regions; call after gfx_init
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index da48a66..f6a1469 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -464,6 +464,7 @@ typedef enum {
+ 	// UI_SIG_STEP(event, step, Hz, ms). Write only
+ 	UI_SET_SIG_STEP,
+ 	UI_SET_BLUETOOTH,	// use the Bluetooth module or ignore it, powered either way (CONFIG_BT_PTT; bt_off inverted)
++	UI_SET_STYLE,		// the visual style, UI_STYLE_* (Settings > Display; settings_t.reserved11 bit 0)
+ 	UI_SET_COUNT
+ } ui_setting_t;
+ 
+@@ -475,6 +476,8 @@ enum {
+ 	UI_ACCENT_DEFAULT, UI_ACCENT_RED, UI_ACCENT_ORANGE, UI_ACCENT_YELLOW, UI_ACCENT_TEAL, UI_ACCENT_BLUE,
+ 	UI_ACCENT_PURPLE, UI_ACCENT_PINK, UI_ACCENT_COUNT
+ };
++// UI_SET_STYLE values: the stock screens, or Mr513 (dark green cards; card_home_compact.inc)
++enum { UI_STYLE_DEFAULT, UI_STYLE_MR513, UI_STYLE_COUNT };
+ int32_t ui_svc_setting_get(uint8_t id);
+ bool ui_svc_setting_set(uint8_t id, int32_t value);
+ // The RAM table behind the stub (defaults until set): for the settings no package stores
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index 59d2873..1a8935d 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -326,6 +326,8 @@ static __attribute__((noinline)) int32_t setting_get_flash(uint8_t id)
+ 		return SETTINGS_FIELD(accent) & SETTINGS_ACCENT_COLOR;
+ 	case UI_SET_STRIP:
+ 		return (SETTINGS_FIELD(accent) & SETTINGS_ACCENT_PLAIN) == 0;
++	case UI_SET_STYLE:
++		return (SETTINGS_FIELD(reserved11) & SETTINGS_STYLE_MR513) != 0;
+ 	case UI_SET_UPDOWN_HOME:
+ 		return settings_updown_home_of(SETTINGS_FIELD(updown_home));
+ 	case UI_SET_LABEL_FIRST:
+@@ -502,6 +504,7 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ 	case UI_SET_THEME:
+ 	case UI_SET_ACCENT:
+ 	case UI_SET_STRIP:
++	case UI_SET_STYLE:
+ 	case UI_SET_UPDOWN_HOME:
+ 	case UI_SET_LOW_BATTERY:
+ 	case UI_SET_AUTO_OFF_MIN:
+@@ -511,6 +514,9 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ 		} else if (id == UI_SET_ACCENT) {
+ 			st->accent = (uint8_t)((st->accent & ~SETTINGS_ACCENT_COLOR) |
+ 					       clamp16(value, 0, SETTINGS_ACCENT_COLOR));
++		} else if (id == UI_SET_STYLE) {
++			st->reserved11 = (uint8_t)(value ? st->reserved11 | SETTINGS_STYLE_MR513 :
++						   st->reserved11 & ~SETTINGS_STYLE_MR513);
+ 		} else if (id == UI_SET_STRIP) {
+ 			st->accent = (uint8_t)(value ? st->accent & ~SETTINGS_ACCENT_PLAIN : st->accent | SETTINGS_ACCENT_PLAIN);
+ 		} else if (id == UI_SET_UPDOWN_HOME) {
