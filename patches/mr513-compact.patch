@@ -51,8 +51,8 @@ index 0000000..e1e00bf
 +#define CH_BLACK	RGB565(0, 0, 0)
 +
 +// Static buffers: the UI task stack is 484 words on the D578UV.
-+static char ch_buf[48];
-+static char ch_fit[48];
++static char ch_buf[32];
++static char ch_fit[28];
 +
 +static bool ch_enabled(void)
 +{
@@ -461,10 +461,39 @@ index d33ad28..58ea804 100644
  		if (!lang_set(lang_find(v)))
  			lang_set(LANG_ENGLISH);	// a language this image was built without
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index 395d0c2..95cb310 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
-@@ -6625,6 +6625,9 @@ static const tr_id_t n_accent[] = { TRN(VALUE_DEFAULT, "Default"), TRN(SET_VALUE
+@@ -4690,11 +4690,27 @@
+ 	return tr(info_titles[ui_frame()->arg]);
+ }
+ 
++// One page buffer shared by the info pages and About (below): the two are
++// never on screen together and both rebuild their text on every draw, so
++// they overlay instead of each holding static RAM (the D578UV has none to
++// spare). About's lines are the struct; the info body is the whole 200.
++static union {
++	char info[200];
++	struct {
++		char buf[96];	// one logical About line being built
++		char seg[40];	// one wrapped segment of it
++		char image[24];	// the support Image line, once per draw
++	} about;
++} ui_page_buf;
++#define about_buf	(ui_page_buf.about.buf)
++#define about_seg	(ui_page_buf.about.seg)
++#define about_image	(ui_page_buf.about.image)
++
+ static const char *info_body(void)
+ {
+-	static char t[200];
++	char *t = ui_page_buf.info;
+ 	sbuf_t b;
+-	sb_init(&b, t, sizeof t);
++	sb_init(&b, t, sizeof ui_page_buf.info);
+ 	switch (ui_frame()->arg) {
+ 	case INFO_POSITION: {
+ 		ui_position_t p;
+@@ -6625,6 +6771,9 @@
  	TRN(SET_VALUE_ACCENT_ORANGE, "Orange"), TRN(SET_VALUE_ACCENT_YELLOW, "Yellow"),
  	TRN(SET_VALUE_ACCENT_TEAL, "Teal"), TRN(SET_VALUE_ACCENT_LIGHT_BLUE, "Light blue"),
  	TRN(SET_VALUE_ACCENT_PURPLE, "Purple"), TRN(SET_VALUE_ACCENT_PINK, "Pink") };
@@ -474,7 +503,7 @@ index 395d0c2..95cb310 100644
  #endif
  static const int16_t v_tot[] = { 0, 30, 60, 120, 180, 300, 600 };
  static const tr_id_t n_tot[] = { TRN(VALUE_OFF, "Off"), TRX(VALUE_30_S, "30 s"), TRN(VALUE_1_MIN, "1 min"),
-@@ -6869,6 +6872,7 @@ static const set_item_t s_display[] = {
+@@ -6869,6 +7018,7 @@
  		n_backlight),
  #if CONFIG_UI_COLOR	// a radio whose only screen is monochrome has no colors to set: no rows for them
  	LIST(TRN(SET_LABEL_THEME, "Theme"), "contrast", UI_SET_THEME, v_theme, n_theme),
@@ -482,7 +511,7 @@ index 395d0c2..95cb310 100644
  	LIST(TRN(SET_LABEL_HIGHLIGHT_COLOR, "Highlight color"), "accent", UI_SET_ACCENT, v_accent, n_accent),
  	TOGGLE(TRN(SET_LABEL_FILLED_STATUS_BAR, "Filled status bar"), "top line", UI_SET_STRIP),
  #endif
-@@ -7557,9 +7561,17 @@ static const char *set_why_not(const set_item_t *s)
+@@ -7557,9 +7707,17 @@
  	case UI_SET_THEME:
  	case UI_SET_ACCENT:
  	case UI_SET_STRIP:
@@ -662,39 +691,351 @@ index 59d2873..1a8935d 100644
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
-@@ -5505,10 +5505,10 @@ static uint16_t about_max;
+@@ -5504,125 +5520,227 @@
+ static uint16_t about_first;	// first line shown
  static uint16_t about_max;	// the largest first line (from the last draw)
  
 -// The text's bytes: the two lists make generated, this build's font lines, and 296 for the rest (the version lines,
-+// The text's bytes: the two lists make generated, this build's font lines, and 448 for the rest (the version lines,
- // the labels, and 35 for a translation's longer ones). A fixed size cut the last lines off where the lists are long.
- // The support info: the source and image lines and six hardware lines of a label and up to 30 characters
- // (a board with more loses the last license lines, not the support info)
+-// the labels, and 35 for a translation's longer ones). A fixed size cut the last lines off where the lists are long.
+-// The support info: the source and image lines and six hardware lines of a label and up to 30 characters
+-// (a board with more loses the last license lines, not the support info)
 -#define ABOUT_TEXT_MAX (296u + RFOUNDRY_ABOUT_LIST_BYTES + (CONFIG_FONT_AA ? 32u : 0u) + (CONFIG_LANG_ZH ? 48u : 0u) + \
-+#define ABOUT_TEXT_MAX (448u + RFOUNDRY_ABOUT_LIST_BYTES + (CONFIG_FONT_AA ? 32u : 0u) + (CONFIG_LANG_ZH ? 48u : 0u) + \
- 	(CONFIG_SUPPORT_INFO ? 352u : 0u))
+-	(CONFIG_SUPPORT_INFO ? 352u : 0u))
++// About is drawn line by line, never built as one string: the whole text
++// (the two generated lists, the support info, the fork lines) needed a
++// static buffer of ABOUT_TEXT_MAX bytes, and the D578UV's RAM has none to
++// spare (link overflow, Dec 15, 2026). One logical line at a time in
++// about_buf, wrapped and drawn like ui_draw_text_page (labels dim, scroll
++// indicators, banner, hint), so every word still shows and nothing is
++// shortened. The buffers overlay the info pages' (ui_page_buf above):
++// the UI task stack is tight and static RAM tighter.
++
++typedef struct {
++	const font_t *f;
++	int y, rows, first, total;
++	bool draw;
++} about_emit_t;
++
++// One logical line: wrap it to the screen width (breaking at the last
++// space, or inside a word longer than the line), count its visual lines
++// and draw the ones in the scroll window. The label of a "Label: value"
++// line (a colon within its first 20 characters) shows dim, on its first
++// visual line only, as in ui_draw_text_page.
++static void about_emit(about_emit_t *e, const char *line)
++{
++	size_t lab = 0;
++	for (size_t n = 0; n < 20 && line[n] != 0; n++) {
++		if (line[n] == ':') {
++			lab = line[n + 1] == ' ' || line[n + 1] == 0 ? n + 1 : 0;
++			break;
++		}
++	}
++	const char *t = line;
++	bool first_seg = true;
++	for (;;) {
++		int w = gfx_width(), n = 0, cut = 0;
++		while (t[n] != 0 && n < (int)sizeof about_seg - 1) {
++			int seq = 1;
++#if CONFIG_LANG_ZH
++			gfx_utf8_next(t + n, &seq);	// never cut a character in half
++			if (seq < 1)
++				seq = 1;
++			if (n + seq > (int)sizeof about_seg - 1)
++				break;
++#endif
++			memcpy(about_seg, t, (size_t)(n + seq));
++			about_seg[n + seq] = 0;
++			if (gfx_text_width(e->f, about_seg) > w)
++				break;
++			n += seq;
++			if (t[n - 1] == ' ')
++				cut = n - 1;
++#if CONFIG_LANG_ZH
++			else if (seq > 1)
++				cut = n;	// a CJK character may end a line
++#endif
++		}
++		int seglen = t[n] == 0 || cut == 0 ? n : cut;
++		if (seglen == 0 && t[0] != 0)
++			seglen = 1;	// narrower than one glyph: still move on
++		memcpy(about_seg, t, (size_t)seglen);
++		about_seg[seglen] = 0;
++		int r = e->total - e->first;
++		if (e->draw && r >= 0 && r < e->rows) {
++			color_t dim = gfx_bpp() == 1 ? ui_col.fg : ui_col.dim;
++			if (first_seg && lab > 0 && lab < (size_t)seglen) {
++				char save = about_seg[lab];
++				about_seg[lab] = 0;
++				int x = gfx_text(e->f, 0, e->y + r * e->f->h, about_seg, dim);
++				about_seg[lab] = save;
++				gfx_text(e->f, x, e->y + r * e->f->h, about_seg + lab, ui_col.fg);
++			} else if (first_seg && lab > 0 && lab == (size_t)seglen) {
++				gfx_text(e->f, 0, e->y + r * e->f->h, about_seg, dim);
++			} else {
++				gfx_text(e->f, 0, e->y + r * e->f->h, about_seg, ui_col.fg);
++			}
++		}
++		e->total++;
++		t += seglen;
++		while (*t == ' ')
++			t++;
++		if (*t == 0)
++			break;
++		first_seg = false;
++	}
++}
  
  #if CONFIG_SUPPORT_INFO
-@@ -5585,11 +5585,22 @@ static const char *about_text(void)
- 	sb_chr(&b, '\n');
+-static bool about_hashing;		// the image hash (image_hash.h) has a step still to come: the UI redraws About at its fast rate
++static bool about_hashing;	// the image hash (image_hash.h) has a step still to come: the UI redraws About at its fast rate
++static bool about_image_done;
+ 
+ bool ui_about_busy(void)
+ {
+ 	return about_hashing;
+ }
+-
+-// What a support request needs (docs/spec/support-info.md): where the build came from (ours or not; the repository
+-// is left to the debug link), the image's hash (the first 8 digits of its SHA-256, enough to match a release, worked
+-// out while the page is open), then the hardware identity. Values the board already holds: nothing here waits for a
+-// chip
+-static void about_support(sbuf_t *b)
+-{
+-	sb_str(b, TR(ABOUT_LABEL_SOURCE, "Source: "));
+-	sb_str(b, tr(support_source_text(support_source())));
+-	sb_chr(b, '\n');
+-	uint8_t d[SHA256_LEN];
+-	uint32_t addr, len;
+-	about_hashing = false;
+-	if (image_hash_span(&addr, &len)) {
+-		sb_str(b, TR(ABOUT_LABEL_IMAGE, "Image: "));
+-		if (image_hash_step(IMAGE_HASH_UI, IMAGE_HASH_STEP_UI, d)) {
+-			for (uint8_t i = 0; i < 4; i++) {
+-				sb_chr(b, "0123456789abcdef"[d[i] >> 4]);
+-				sb_chr(b, "0123456789abcdef"[d[i] & 15u]);
+-			}
+-		} else {
+-			sb_str(b, TR(ABOUT_VALUE_IMAGE_CHECKING, "checking"));
+-			about_hashing = true;
+-		}
+-		sb_chr(b, '\n');
+-	}
+-	support_line_t l;
+-	for (uint8_t i = 0; support_hw_line(i, &l); i++) {
+-		if (l.label != TR_NONE) {
+-			sb_str(b, tr(l.label));
+-		} else {
+-			sb_str(b, l.label_text);
+-			sb_str(b, ": ");
+-		}
+-		sb_str(b, l.value);
+-		sb_chr(b, '\n');
+-	}
+-}
+ #endif
+ 
+-static const char *about_text(void)
++// Every About line, in order, each built in about_buf and emitted. The
++// authors (the copyright line) are everyone who has contributed: too many
++// to list here, so the page names the maintainers (AUTHORS) and says where
++// the contributors are listed. One maintainer per line, in AUTHORS order:
++// a comma-joined list wraps mid-name on every display.
++static void about_lines(about_emit_t *e)
+ {
+-	static char t[ABOUT_TEXT_MAX];
+ 	sbuf_t b;
+-	sb_init(&b, t, sizeof t);
+-	// every line "Label: value" (ui_draw_text_page shows labels dim), each on its own line: "RadioFoundry v26.11" was
+-	// wider than the display and the release wrapped without its label. A release: its name, then the commit it was
+-	// built from; any other build: the commit alone
++	// every line "Label: value" (labels show dim), each on its own line:
++	// "RadioFoundry v26.11" was wider than the display and the release
++	// wrapped without its label. A release: its name, then the commit it
++	// was built from; any other build: the commit alone
++	sb_init(&b, about_buf, sizeof about_buf);
+ 	sb_str(&b, TR(ABOUT_BODY_FIRMWARE, "Firmware: "));
+-	sb_str(&b, "RadioFoundry\n");
++	sb_str(&b, "RadioFoundry");
++	about_emit(e, about_buf);
+ 	if (RFOUNDRY_RELEASE[0] != '\0') {
++		sb_init(&b, about_buf, sizeof about_buf);
+ 		sb_str(&b, TR(ABOUT_BODY_RELEASE, "Release: "));
+ 		sb_str(&b, RFOUNDRY_RELEASE);
+-		sb_chr(&b, '\n');
++		about_emit(e, about_buf);
+ 	}
++	sb_init(&b, about_buf, sizeof about_buf);
+ 	sb_str(&b, TR(ABOUT_BODY_BUILD, "Build: "));
+ 	sb_str(&b, RFOUNDRY_GIT);
+-	// the commit's date (UTC; a dirty build's: the build's), which the web editor's update notice compares with a
+-	// release's
++	about_emit(e, about_buf);
++	// the commit's date (UTC; a dirty build's: the build's), which the web
++	// editor's update notice compares with a release's
+ 	if (RFOUNDRY_GIT_DATE[0] != '\0') {
+-		sb_chr(&b, '\n');
++		sb_init(&b, about_buf, sizeof about_buf);
+ 		sb_str(&b, TR(ABOUT_BODY_DATE, "Date: "));
+ 		sb_str(&b, RFOUNDRY_GIT_DATE);
++		about_emit(e, about_buf);
+ 	}
+-	sb_chr(&b, '\n');
 +	// Fork identity (Sean, Dec 15, 2026): RadioFoundry on top, and the
 +	// divider under the License line sets his fork lines apart; the
 +	// License above it is upstream's, not his. No Preset line.
-+	sb_str(&b, tr(TRX(ABOUT_BODY_FORK, "RadioFoundry")));
-+	sb_chr(&b, '\n');
++	about_emit(e, tr(TRX(ABOUT_BODY_FORK, "RadioFoundry")));
++	sb_init(&b, about_buf, sizeof about_buf);
  	sb_str(&b, TR(BODY_RADIO, "Radio: "));
  	sb_str(&b, board.name);
- 	sb_chr(&b, '\n');
+-	sb_chr(&b, '\n');
++	about_emit(e, about_buf);
  #if CONFIG_SUPPORT_INFO
- 	about_support(&b);
+-	about_support(&b);
++	// What a support request needs (docs/spec/support-info.md): where the
++	// build came from (ours or not; the repository is left to the debug
++	// link), the image's hash (the first 8 digits of its SHA-256, enough
++	// to match a release, worked out while the page is open), then the
++	// hardware identity. Values the board already holds: nothing here
++	// waits for a chip
++	sb_init(&b, about_buf, sizeof about_buf);
++	sb_str(&b, TR(ABOUT_LABEL_SOURCE, "Source: "));
++	sb_str(&b, tr(support_source_text(support_source())));
++	about_emit(e, about_buf);
++	if (!about_image_done) {
++		about_image_done = true;
++		about_image[0] = 0;
++		about_hashing = false;
++		uint8_t d[SHA256_LEN];
++		uint32_t addr, len;
++		if (image_hash_span(&addr, &len)) {
++			sb_init(&b, about_image, sizeof about_image);
++			sb_str(&b, TR(ABOUT_LABEL_IMAGE, "Image: "));
++			if (image_hash_step(IMAGE_HASH_UI, IMAGE_HASH_STEP_UI, d)) {
++				for (uint8_t i = 0; i < 4; i++) {
++					sb_chr(&b, "0123456789abcdef"[d[i] >> 4]);
++					sb_chr(&b, "0123456789abcdef"[d[i] & 15u]);
++				}
++			} else {
++				sb_str(&b, TR(ABOUT_VALUE_IMAGE_CHECKING, "checking"));
++				about_hashing = true;
++			}
++		}
++	}
++	if (about_image[0] != 0)
++		about_emit(e, about_image);
++	support_line_t l;
++	for (uint8_t i = 0; support_hw_line(i, &l); i++) {
++		sb_init(&b, about_buf, sizeof about_buf);
++		if (l.label != TR_NONE) {
++			sb_str(&b, tr(l.label));
++		} else {
++			sb_str(&b, l.label_text);
++			sb_str(&b, ": ");
++		}
++		sb_str(&b, l.value);
++		about_emit(e, about_buf);
++	}
  #endif
++	sb_init(&b, about_buf, sizeof about_buf);
  	sb_str(&b, TR(ABOUT_BODY_LICENSE, "License: "));
- 	sb_str(&b, "MIT, (c) 2026 The RadioFoundry Authors\n");
-+	sb_str(&b, "------------------------\n");
-+	sb_str(&b, tr(TRX(ABOUT_BODY_FORK_VERSION, "Fork version: MR513 v1.0")));
-+	sb_chr(&b, '\n');
-+	sb_str(&b, tr(TRX(ABOUT_BODY_FORK_VERSION_NAME, "Responsible: Sean WW4EOC")));
-+	sb_chr(&b, '\n');
-+	sb_chr(&b, '\n');
- 	// The authors (the copyright line above) are everyone who has contributed: too many to list here, so the page
- 	// names the maintainers (AUTHORS) and says where the contributors are listed. One maintainer per line, in AUTHORS
+-	sb_str(&b, "MIT, (c) 2026 The RadioFoundry Authors\n");
+-	// The authors (the copyright line above) are everyone who has contributed: too many to list here, so the page
+-	// names the maintainers (AUTHORS) and says where the contributors are listed. One maintainer per line, in AUTHORS
+-	// order: a comma-joined list wraps mid-name on every display
+-	sb_str(&b, RFOUNDRY_ABOUT_AUTHOR_COUNT > 1 ? TR(ABOUT_BODY_MAINTAINERS, "Maintainers:") :
+-		TR(ABOUT_BODY_MAINTAINER, "Maintainer:"));
+-	for (unsigned i = 0; i < RFOUNDRY_ABOUT_AUTHOR_COUNT; i++) {
+-		sb_chr(&b, RFOUNDRY_ABOUT_AUTHOR_COUNT > 1 ? '\n' : ' ');
+-		sb_str(&b, about_authors[i]);
++	sb_str(&b, "MIT, (c) 2026 The RadioFoundry Authors");
++	about_emit(e, about_buf);
++	about_emit(e, "------------------------");
++	about_emit(e, tr(TRX(ABOUT_BODY_FORK_VERSION, "Fork version: MR513 v1.0")));
++	about_emit(e, tr(TRX(ABOUT_BODY_FORK_VERSION_NAME, "Responsible: Sean WW4EOC")));
++	about_emit(e, "");
++	if (RFOUNDRY_ABOUT_AUTHOR_COUNT > 1) {
++		about_emit(e, TR(ABOUT_BODY_MAINTAINERS, "Maintainers:"));
++		for (unsigned i = 0; i < RFOUNDRY_ABOUT_AUTHOR_COUNT; i++)
++			about_emit(e, about_authors[i]);
++	} else if (RFOUNDRY_ABOUT_AUTHOR_COUNT == 1) {
++		sb_init(&b, about_buf, sizeof about_buf);
++		sb_str(&b, TR(ABOUT_BODY_MAINTAINER, "Maintainer:"));
++		sb_chr(&b, ' ');
++		sb_str(&b, about_authors[0]);
++		about_emit(e, about_buf);
++	} else {
++		about_emit(e, TR(ABOUT_BODY_MAINTAINER, "Maintainer:"));
+ 	}
+-	sb_chr(&b, '\n');
+-	sb_str(&b, TR(ABOUT_BODY_CONTRIBUTORS, "Contributors:"));
+-	sb_str(&b, "\ngithub.com/radiofoundry");	// on its own line, as a maintainer is: it never wraps after the label
++	about_emit(e, TR(ABOUT_BODY_CONTRIBUTORS, "Contributors:"));
++	about_emit(e, "github.com/radiofoundry");	// on its own line, as a maintainer is: it never wraps after the label
+ 	for (unsigned i = 0; i < RFOUNDRY_ABOUT_THIRD_PARTY_COUNT; i++) {
+-		sb_chr(&b, '\n');
++		sb_init(&b, about_buf, sizeof about_buf);
+ 		sb_str(&b, about_third[i][0]);
+ 		sb_str(&b, ": ");
+ 		sb_str(&b, about_third[i][1]);
++		about_emit(e, about_buf);
+ 	}
+-	sb_chr(&b, '\n');
+-	sb_str(&b, TR(ABOUT_BODY_FONT_SPLEEN, "Spleen font: BSD-2-Clause"));	// core/ui/fonts.c
++	about_emit(e, TR(ABOUT_BODY_FONT_SPLEEN, "Spleen font: BSD-2-Clause"));	// core/ui/fonts.c
+ #if CONFIG_FONT_AA
+-	sb_chr(&b, '\n');
+-	sb_str(&b, TR(ABOUT_BODY_FONT_JETBRAINS, "JetBrains Mono font: OFL-1.1"));
++	about_emit(e, TR(ABOUT_BODY_FONT_JETBRAINS, "JetBrains Mono font: OFL-1.1"));
+ #endif
+ #if CONFIG_LANG_ZH
+-	sb_chr(&b, '\n');
+-	sb_str(&b, TR(ABOUT_BODY_FONT_NOTO_CJK, "Noto Sans CJK SC font: OFL-1.1"));	// core/ui/cjk_font_data.c
++	about_emit(e, TR(ABOUT_BODY_FONT_NOTO_CJK, "Noto Sans CJK SC font: OFL-1.1"));	// core/ui/cjk_font_data.c
+ #endif
+-	sb_chr(&b, '\n');
+ 	// from the radio's own firmware, not part of RadioFoundry
+-	sb_str(&b, TR(ABOUT_BODY_CODEC_AMBE, "AMBE+2 codec: DVSI (stock)"));
+-	return t;
++	about_emit(e, TR(ABOUT_BODY_CODEC_AMBE, "AMBE+2 codec: DVSI (stock)"));
+ }
+ 
+ static void about_enter(void)
+@@ -5632,8 +5750,36 @@
+ 
+ static void about_draw(void)
+ {
+-	about_max = (uint16_t)ui_draw_text_page(ui_view(), &ui_st, TR(TITLE_ABOUT, "About"), about_text(), &about_first,
+-		true);
++	const font_t *f = ui_layout.tiny;
++	gfx_clear(ui_col.bg);
++	// No status strip while idle: the page gets the whole height. A call
++	// or a transmission brings it back (P2: the TX / RX pill is never
++	// hidden), as in ui_draw_text_page
++	int y = ui_view()->state != RS_IDLE ? ui_draw_top(ui_view(), &ui_st, NULL, TR(TITLE_ABOUT, "About")) : 0;
++	int y_end = ui_st.hints || ui_st.toast ? ui_layout.hint_y : gfx_height();
++	int rows = (y_end - y) / f->h;
++	if (rows < 1)
++		rows = 1;
++#if CONFIG_SUPPORT_INFO
++	about_image_done = false;	// the hash takes one step per draw
++#endif
++	about_emit_t e = { f, y, rows, 0, 0, false };
++	about_lines(&e);	// count the visual lines, then draw the window
++	int max_first = e.total > rows ? e.total - rows : 0;
++	if (about_first > max_first)
++		about_first = (uint16_t)max_first;
++	e.first = about_first;
++	e.total = 0;
++	e.draw = true;
++	about_lines(&e);
++	int w = gfx_width();
++	if (about_first > 0)
++		gfx_fill(w - 3, y, 3, 2, ui_col.dim);
++	if (about_first < max_first)
++		gfx_fill(w - 3, y + rows * f->h - 2, 3, 2, ui_col.dim);
++	ui_draw_banner(&ui_st);
++	ui_draw_bottom(&ui_st, max_first > 0 ? TR(PAGE_HINT_MORE, "Up/Dn more  Back") : TR(HINT_BACK, "Back"));
++	about_max = (uint16_t)max_first;
+ }
+ 
+ static bool about_key(const input_event_t *ev)
