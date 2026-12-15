@@ -28,7 +28,7 @@ new file mode 100644
 index 0000000..e1e00bf
 --- /dev/null
 +++ b/core/ui/card_home_compact.inc
-@@ -0,0 +1,386 @@
+@@ -0,0 +1,408 @@
 +// SPDX-License-Identifier: MIT
 +// Mr513 compact display style for 160x128 panels (AnyTone AT-D578UV): dark green
 +// cards, bright green accents, white text. Original code for Sean's fork
@@ -44,7 +44,8 @@ index 0000000..e1e00bf
 +#define CH_BRIGHT	RGB565(46, 230, 107)	// bright green accent / caller
 +#define CH_FG		RGB565(255, 255, 255)
 +#define CH_DIM		RGB565(157, 184, 164)
-+#define CH_TX		RGB565(224, 32, 32)
++#define CH_TX		RGB565(255, 0, 0)	// TX label: pure red, always (idle and TX)
++#define CH_RX		RGB565(0, 255, 0)	// RX label: pure green, always (idle and RX)
 +#define CH_WARN		RGB565(240, 168, 0)
 +#define CH_BAR		RGB565(6, 32, 16)	// frequency bar fill
 +#define CH_BLACK	RGB565(0, 0, 0)
@@ -74,7 +75,7 @@ index 0000000..e1e00bf
 +	ui_col.dim = CH_DIM;
 +	ui_col.line = CH_EDGE;
 +	ui_col.tx = CH_TX;
-+	ui_col.rx = CH_BRIGHT;
++	ui_col.rx = CH_RX;
 +	ui_col.warn = CH_WARN;
 +	ui_col.idle = CH_EDGE;
 +	ui_col.pill_fg = CH_FG;
@@ -87,6 +88,15 @@ index 0000000..e1e00bf
 +	ui_col.chnum = CH_BRIGHT;
 +	ui_col.strip_bg = CH_CARD;
 +	ui_col.strip_warn = CH_WARN;
++}
++
++// Padlock glyph (12x11) shown only while locked, in a fixed slot so the
++// strip (voltage included) never moves: shackle, body, keyhole.
++static void ch_padlock(int x, int y, color_t c)
++{
++	gfx_rect(x + 3, y, 6, 5, c);
++	gfx_fill(x, y + 4, 12, 7, c);
++	gfx_fill(x + 5, y + 6, 2, 3, CH_BLACK);
 +}
 +
 +static void ch_text_c(const font_t *f, int cx, int y, const char *s, color_t c)
@@ -102,14 +112,14 @@ index 0000000..e1e00bf
 +
 +// One RX/TX frequency bar: label left, frequency, optional right word (timer).
 +static void ch_freq_bar(int y, const char *label, uint32_t hz, color_t edge,
-+			color_t fg, const char *right)
++			color_t fg, color_t label_c, const char *right)
 +{
 +	const ui_layout_t *L = &ui_layout;
 +	int w = gfx_width();
 +	sbuf_t b;
 +	gfx_round_fill(2, y, w - 4, L->medium->h + 2, CH_BAR);
 +	gfx_rect(2, y, w - 4, L->medium->h + 2, edge);
-+	gfx_text(L->small, 6, y + 3, label, CH_DIM);
++	gfx_text(L->small, 6, y + 3, label, label_c);
 +	sb_init(&b, ch_buf, sizeof ch_buf);
 +	sb_freq(&b, hz);
 +	gfx_text(L->medium, 6 + 2 * L->small->w + 4, y + 1, ch_buf, fg);
@@ -165,6 +175,8 @@ index 0000000..e1e00bf
 +		const font_t *lf = L->large->h <= room ? L->large : L->medium;
 +		ch_card(2, y + 1, w - 4, room, denied || s->locked ? CH_WARN :
 +			tx ? CH_TX : rx ? CH_BRIGHT : CH_EDGE);
++		if (s->locked)
++			ch_padlock(5, y + 4, CH_WARN);
 +		gfx_text_fit(lf, lname, w - 12, ch_fit, sizeof ch_fit);
 +		ch_text_c(lf, w / 2, y + 1 + (room - lf->h) / 2, ch_fit, lc);
 +		y += room + 3;
@@ -188,8 +200,13 @@ index 0000000..e1e00bf
 +
 +	// Zone line, dim, with channel position right
 +	const char *zone = v->vfo ? "VFO" : v->zone_name;
-+	gfx_text_fit(L->small, zone, w - 40, ch_fit, sizeof ch_fit);
-+	gfx_text(L->small, 2, y, ch_fit, CH_DIM);
++	int zx = 2;
++	if (s->locked) {
++		ch_padlock(2, y, CH_WARN);
++		zx = 17;
++	}
++	gfx_text_fit(L->small, zone, w - 40 - (zx - 2), ch_fit, sizeof ch_fit);
++	gfx_text(L->small, zx, y, ch_fit, CH_DIM);
 +	if (!v->vfo && v->zone_size) {
 +		sb_init(&b, ch_buf, sizeof ch_buf);
 +		sb_u32(&b, v->zone_pos + 1u, 1);
@@ -242,7 +259,7 @@ index 0000000..e1e00bf
 +
 +	// RX / TX bars; TX bar red with the m:ss timer while transmitting
 +	ch_freq_bar(y, "RX", v->ch.rx_hz, rx ? CH_BRIGHT : CH_EDGE,
-+		    rx ? CH_BRIGHT : CH_FG, NULL);
++		    rx ? CH_BRIGHT : CH_FG, CH_RX, NULL);
 +	y += L->medium->h + 4;
 +	const char *timer = NULL;
 +	char tbuf[8];
@@ -252,7 +269,7 @@ index 0000000..e1e00bf
 +		timer = tbuf;
 +	}
 +	ch_freq_bar(y, "TX", v->ch.tx_hz, tx ? CH_TX : CH_EDGE,
-+		    tx ? CH_TX : CH_FG, timer);
++		    tx ? CH_TX : CH_FG, CH_TX, timer);
 +	y += L->medium->h + 4;
 +
 +	// Chips left (mode/power or TS/CC), meter right
@@ -307,7 +324,11 @@ index 0000000..e1e00bf
 +	const char *word = denied ? "NO" : tx ? "TX" : rx ? "RX" : sel ? "PTT" : "";
 +	if (word[0])
 +		gfx_text(L->small, w - 6 - gfx_text_width(L->small, word),
-+			 y + 4, word, denied ? CH_WARN : tx ? CH_TX : CH_BRIGHT);
++			 y + 4, word, denied ? CH_WARN :
++			 tx || sel ? CH_TX : CH_RX);
++	if (s->locked && sel)
++		ch_padlock(w - 22 - (word[0] ? gfx_text_width(L->small, word) : 0),
++			   y + 3, CH_WARN);
 +	// Name (caller on RX), then frequency + detail
 +	const char *name = rx && p->caller[0] ? p->caller : p->name;
 +	if (p->vfo && !rx) {
@@ -373,7 +394,7 @@ index 0000000..e1e00bf
 +		h->transmitting ? TR(HOTSPOT_STATE_TX_NET, "TX NET") :
 +		h->receiving ? TR(HOTSPOT_STATE_RX_RF, "RX RF") :
 +		TR(HOTSPOT_STATE_READY, "READY");
-+	color_t wc = h->transmitting ? CH_TX : h->receiving ? CH_BRIGHT : CH_FG;
++	color_t wc = h->transmitting ? CH_TX : h->receiving ? CH_RX : CH_FG;
 +	int card_h = L->large->h + L->small->h + 6;
 +	ch_card(2, y, w - 4, card_h, wc == CH_FG ? CH_EDGE : wc);
 +	const font_t *wf = gfx_text_width(L->large, word) <= w - 12 ?
@@ -395,7 +416,8 @@ index 0000000..e1e00bf
 +		ch_text_c(L->medium, w / 2, y, ch_fit, CH_DIM);
 +	} else
 +		ch_freq_bar(y, h->rx_hz == h->tx_hz ? "HS" : "RX", h->rx_hz,
-+			    h->receiving ? CH_BRIGHT : CH_EDGE, CH_FG, NULL);
++			    h->receiving ? CH_BRIGHT : CH_EDGE, CH_FG,
++			    h->rx_hz == h->tx_hz ? CH_DIM : CH_RX, NULL);
 +	y += L->medium->h + 5;
 +	sb_init(&b, ch_buf, sizeof ch_buf);
 +	if (h->src != 0) {
@@ -637,3 +659,34 @@ index 59d2873..1a8935d 100644
  		} else if (id == UI_SET_STRIP) {
  			st->accent = (uint8_t)(value ? st->accent & ~SETTINGS_ACCENT_PLAIN : st->accent | SETTINGS_ACCENT_PLAIN);
  		} else if (id == UI_SET_UPDOWN_HOME) {
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -6853,7 +6853,7 @@ static uint16_t about_max;
+ 
+-// The text's bytes: the two lists make generated, this build's font lines, and 296 for the rest (the version lines,
++// The text's bytes: the two lists make generated, this build's font lines, and 448 for the rest (the version lines,
+ // the labels, and 35 for a translation's longer ones). A fixed size cut the last lines off where the lists are long
+-#define ABOUT_TEXT_MAX (296u + RFOUNDRY_ABOUT_LIST_BYTES + (CONFIG_FONT_AA ? 32u : 0u) + (CONFIG_LANG_ZH ? 48u : 0u))
++#define ABOUT_TEXT_MAX (448u + RFOUNDRY_ABOUT_LIST_BYTES + (CONFIG_FONT_AA ? 32u : 0u) + (CONFIG_LANG_ZH ? 48u : 0u))
+ 
+ static const char *about_text(void)
+ {
+@@ -6886,6 +6890,17 @@ static const char *about_text(void)
+ 	sb_chr(&b, '\n');
++	// Fork identity (Sean, Dec 15, 2026): RadioFoundry on top, and the
++	// divider under the License line sets his fork lines apart; the
++	// License above it is upstream's, not his. No Preset line.
++	sb_str(&b, tr(TRX(ABOUT_BODY_FORK, "RadioFoundry")));
++	sb_chr(&b, '\n');
+ 	sb_str(&b, TR(BODY_RADIO, "Radio: "));
+ 	sb_str(&b, board.name);
+ 	sb_chr(&b, '\n');
+ 	sb_str(&b, TR(ABOUT_BODY_LICENSE, "License: "));
+ 	sb_str(&b, "MIT, (c) 2026 The RadioFoundry Authors\n");
++	sb_str(&b, "------------------------\n");
++	sb_str(&b, tr(TRX(ABOUT_BODY_FORK_VERSION, "Fork version: MR513 v1.0")));
++	sb_chr(&b, '\n');
++	sb_str(&b, tr(TRX(ABOUT_BODY_FORK_VERSION_NAME, "Responsible: Sean WW4EOC")));
++	sb_chr(&b, '\n');
++	sb_chr(&b, '\n');
