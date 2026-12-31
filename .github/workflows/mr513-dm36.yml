@@ -1,4 +1,4 @@
-# Mr513 for Baofeng DM-36 (DM36UV/PRO/PLUS/Ultra, MD36UV, AT36D, GT36D). Applies shared compact patch, builds BOARD=dm36 (HR_C7000, C-SKY toolchain). Upstream in development, two-way FM/DMR checks pending: BETA COMPILE ONLY at best, not READY. Display only, no tuning.
+# Mr513 for Baofeng DM-36 (DM36UV/PRO/PLUS/Ultra, MD36UV, AT36D, GT36D). Applies shared compact patch, builds BOARD=dm36 (HR_C7000, C-SKY toolchain). Upstream in development, two-way FM/DMR checks pending: BETA COMPILE ONLY at best, not READY. Display only, no tuning. Workflow fixes a missing/invalid/duplicate boards/dm36 aprs_tocall before building (Makefile refuses without a valid unique one).
 name: Mr513 DM-36
 
 on:
@@ -29,6 +29,41 @@ jobs:
         with:
           submodules: false
           fetch-depth: 0
+      - name: Fix DM-36 aprs_tocall (Makefile refuses a board without one)
+        run: |
+          python3 - <<'PYEOF'
+          import pathlib, re, sys
+          boards = pathlib.Path("boards")
+          target = boards / "dm36" / "board.toml"
+          if not target.is_file():
+              sys.exit("boards/dm36/board.toml missing on this base; cannot fix aprs_tocall")
+          pat = re.compile(r'^aprs_tocall[ \t]*=[ \t]*["\']([0-9A-Z])["\']', re.M)
+          used = {}
+          for f in sorted(boards.glob("*/board.toml")):
+              m = pat.search(f.read_text(errors="replace"))
+              if m:
+                  used.setdefault(m.group(1), []).append(f.parent.name)
+          text = target.read_text()
+          m = pat.search(text)
+          cur = m.group(1) if m else None
+          # Keep an upstream assignment when valid (1-9/A-Z, 0 is host tests) and unique.
+          if cur and cur != "0" and used.get(cur) == ["dm36"]:
+              print(f"aprs_tocall already APRDF{cur}; leaving boards/dm36/board.toml untouched")
+              raise SystemExit(0)
+          taken = {c for c, owners in used.items() if owners != ["dm36"]}
+          # Deterministic first-unused from the end of the range, so the
+          # character only ever changes if upstream later takes it.
+          pick = next(c for c in "ZYXWVUTSRQPONMLKJIHGFEDCBA987654321" if c not in taken)
+          line = f'aprs_tocall = "{pick}"  # sixth character of APRDF{pick} (docs/spec/aprs.md 4.2); MR513 fork assignment, upstream board had none/invalid/duplicate'
+          if m:
+              text = pat.sub(line, text, count=1)
+          else:
+              # Top-level key: must sit before any [table] header.
+              text = line + "\n" + text
+          target.write_text(text)
+          print(f"aprs_tocall set to APRDF{pick} in boards/dm36/board.toml (was: {cur!r})")
+          PYEOF
+          grep -n '^aprs_tocall' boards/dm36/board.toml
       - name: Apply Mr513 compact patch
         run: |
           set -eu
