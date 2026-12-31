@@ -30,7 +30,7 @@ index 0000000..e1e00bf
 +++ b/core/ui/card_home_compact.inc
 @@ -0,0 +1,408 @@
 +// SPDX-License-Identifier: MIT
-+// Mr513 compact display style for 160x128 panels (AnyTone AT-D578UV): dark green
++// Mr513 compact display style for 160x128 panels (MD-UV380 family, AT-D578UV): dark green
 +// cards, bright green accents, white text. Original code for Sean's fork
 +// (WRUB513); layout inspiration only, no OpenDMR code or assets. Display only:
 +// no radio behavior, settings layout (one spare reserved bit), or codeplug
@@ -50,7 +50,7 @@ index 0000000..e1e00bf
 +#define CH_BAR		RGB565(6, 32, 16)	// frequency bar fill
 +#define CH_BLACK	RGB565(0, 0, 0)
 +
-+// Static buffers: the UI task stack is 484 words on the D578UV.
++// Static buffers: the UI task stack is tight on the compact boards.
 +static char ch_buf[32];
 +static char ch_fit[28];
 +
@@ -469,7 +469,7 @@ diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
  
 +// One page buffer shared by the info pages and About (below): the two are
 +// never on screen together and both rebuild their text on every draw, so
-+// they overlay instead of each holding static RAM (the D578UV has none to
++// they overlay instead of each holding static RAM (the compact boards have none to
 +// spare). About's lines are the struct; the info body is the whole 200.
 +static union {
 +	char info[200];
@@ -703,7 +703,7 @@ diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
 -	(CONFIG_SUPPORT_INFO ? 352u : 0u))
 +// About is drawn line by line, never built as one string: the whole text
 +// (the two generated lists, the support info, the fork lines) needed a
-+// static buffer of ABOUT_TEXT_MAX bytes, and the D578UV's RAM has none to
++// static buffer of ABOUT_TEXT_MAX bytes, and compact-board RAM has none to
 +// spare (link overflow, Dec 15, 2026). One logical line at a time in
 +// about_buf, wrapped and drawn like ui_draw_text_page (labels dim, scroll
 +// indicators, banner, hint), so every word still shows and nothing is
@@ -950,7 +950,7 @@ diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
 +	sb_str(&b, "MIT, (c) 2026 The RadioFoundry Authors");
 +	about_emit(e, about_buf);
 +	about_emit(e, "------------------------");
-+	about_emit(e, tr(TRX(ABOUT_BODY_FORK_VERSION, "Fork version: MR513 v1.0")));
++	about_emit(e, tr(TRX(ABOUT_BODY_FORK_VERSION, "Fork version: MR513 V2.0")));
 +	about_emit(e, tr(TRX(ABOUT_BODY_FORK_VERSION_NAME, "Responsible: Sean WW4EOC")));
 +	about_emit(e, "");
 +	if (RFOUNDRY_ABOUT_AUTHOR_COUNT > 1) {
