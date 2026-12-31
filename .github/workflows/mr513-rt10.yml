@@ -1,0 +1,77 @@
+# Mr513 for Retevis RT10 (902-928 MHz). HEADLESS: no screen, no keypad, so there are no display features to port - branding only, and only if it actually lands in the binary. The shared compact patch touches core/ui/*, which a headless board may exclude, so it may not apply, may not compile, or may compile with no Mr513 text in the image. This workflow is built to FAIL HONESTLY in any of those cases (strict git apply --check, no continue-on-error, binary sentinel grep): a red run means a headless branding patch is needed, never weaken the gates to fake a green. BETA COMPILE ONLY, no test radio on record.
+name: Mr513 RT10
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - patches/mr513-compact.patch
+      - .github/workflows/mr513-rt10.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    name: firmware (rt10 ${{ matrix.label }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: rt10
+            make_args: BOARD=rt10
+            build_dir: rt10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false
+          fetch-depth: 0
+      - name: Board exists on this fork base
+        run: |
+          set -eu
+          test -d boards/rt10 || { echo "::error::boards/rt10 missing on this fork base - RT10 board not present, failing honestly"; exit 1; }
+          echo "boards/rt10 present"
+      - name: Apply Mr513 compact patch
+        run: |
+          set -eu
+          echo "Applying patches/mr513-compact.patch (headless board: may not apply - that failure is the honest result)"
+          git apply --check patches/mr513-compact.patch
+          git apply patches/mr513-compact.patch
+          git diff --stat
+          grep -q "Fork version: MR513 V2.0" core/ui/ui_menus.c
+          grep -q "UI_STYLE_MR513" core/ui/ui_svc.h
+          echo "Mr513 sentinel strings present in source (not proof they reach the headless binary - checked after build)"
+      - name: third_party submodules
+        run: tools/checkout-submodules.sh
+      - name: Toolchain (C-SKY)
+        id: tc
+        uses: ./.github/actions/toolchain
+        with:
+          toolchain: csky
+      - name: Build ${{ matrix.label }}
+        env:
+          RUN: ${{ steps.tc.outputs.run }}
+        run: |
+          set -eu
+          $RUN make ${{ matrix.make_args }} -j"$(nproc)"
+          $RUN make ${{ matrix.make_args }} stack-check
+          ls -l build/${{ matrix.build_dir }}* 2>/dev/null || ls -l build/
+          find build -name '*.bin' -exec ls -l {} \;
+      - name: Mr513 branding actually in the binary
+        run: |
+          set -eu
+          if grep -a -q "Fork version: MR513 V2.0" build/rt10/rfoundry_rt10.bin; then
+            echo "Mr513 branding string present in build/rt10/rfoundry_rt10.bin"
+          else
+            echo "::error::No Mr513 branding in the RT10 binary - headless build excluded the UI text. Failing honestly instead of shipping a plain upstream image as Mr513; a headless branding patch (debug/CPS text) is needed."
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mr513-rt10-${{ matrix.label }}-${{ github.sha }}
+          path: |
+            build/**/*.bin
+          if-no-files-found: error

@@ -1,0 +1,72 @@
+# Mr513 for Radioddity GD-88 / Kydera DR-880UV. UPSTREAM IN DEVELOPMENT, power levels unchecked upstream (wattmeter check open). Two SoCs = two images: BOARD=gd88 (A, main/display) and BOARD=gd88b (B, second receiver), never cross-flash A/B. Compact patch card home is gated to 150-200x110-200 panels, so it will NOT show on the GD-88 320x240 (or 220x176) panel; at most About credit + theme recolor, unproven. BETA COMPILE ONLY, no test radio on record. Strict apply/build: a red run is the honest result, do not weaken gates to force green.
+name: Mr513 GD-88
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - patches/mr513-compact.patch
+      - .github/workflows/mr513-gd88.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    name: firmware (gd88 ${{ matrix.label }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: gd88-a
+            make_args: BOARD=gd88
+            build_dir: gd88
+          - label: gd88b-b
+            make_args: BOARD=gd88b
+            build_dir: gd88b
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false
+          fetch-depth: 0
+      - name: Board exists on this fork base
+        run: |
+          set -eu
+          test -d boards/gd88 || { echo "::error::boards/gd88 missing on this fork base - GD-88 board not present, failing honestly"; exit 1; }
+          test -d boards/gd88b || { echo "::error::boards/gd88b missing on this fork base - GD-88 SoC B board not present, failing honestly"; exit 1; }
+          echo "boards/gd88 and boards/gd88b present"
+      - name: Apply Mr513 compact patch
+        run: |
+          set -eu
+          echo "Applying patches/mr513-compact.patch"
+          git apply --check patches/mr513-compact.patch
+          git apply patches/mr513-compact.patch
+          git diff --stat
+          grep -q "Fork version: MR513 V2.0" core/ui/ui_menus.c
+          grep -q "UI_STYLE_MR513" core/ui/ui_svc.h
+          echo "Mr513 sentinel strings present in source (display branding is on SoC A only; B is the second receiver)"
+      - name: third_party submodules
+        run: tools/checkout-submodules.sh
+      - name: Toolchain (C-SKY)
+        id: tc
+        uses: ./.github/actions/toolchain
+        with:
+          toolchain: csky
+      - name: Build ${{ matrix.label }}
+        env:
+          RUN: ${{ steps.tc.outputs.run }}
+        run: |
+          set -eu
+          $RUN make ${{ matrix.make_args }} -j"$(nproc)"
+          $RUN make ${{ matrix.make_args }} stack-check
+          ls -l build/${{ matrix.build_dir }}* 2>/dev/null || ls -l build/
+          find build -name '*.bin' -exec ls -l {} \;
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mr513-gd88-${{ matrix.label }}-${{ github.sha }}
+          path: |
+            build/**/*.bin
+          if-no-files-found: error

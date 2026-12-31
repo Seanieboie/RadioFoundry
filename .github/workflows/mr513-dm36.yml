@@ -1,0 +1,63 @@
+# Mr513 for Baofeng DM-36 (DM36UV/PRO/PLUS/Ultra, MD36UV, AT36D, GT36D). Applies shared compact patch, builds BOARD=dm36 (HR_C7000, C-SKY toolchain). Upstream in development, two-way FM/DMR checks pending: BETA COMPILE ONLY at best, not READY. Display only, no tuning.
+name: Mr513 DM-36
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - patches/mr513-compact.patch
+      - .github/workflows/mr513-dm36.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    name: firmware (dm36 ${{ matrix.label }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: dm36
+            make_args: BOARD=dm36
+            build_dir: dm36
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false
+          fetch-depth: 0
+      - name: Apply Mr513 compact patch
+        run: |
+          set -eu
+          echo "Applying patches/mr513-compact.patch"
+          git apply --check patches/mr513-compact.patch
+          git apply patches/mr513-compact.patch
+          git diff --stat
+          grep -q "Fork version: MR513 V2.0" core/ui/ui_menus.c
+          grep -q "UI_STYLE_MR513" core/ui/ui_svc.h
+          echo "Mr513 sentinel strings present"
+      - name: third_party submodules
+        run: tools/checkout-submodules.sh
+      - name: Toolchain (C-SKY)
+        id: tc
+        uses: ./.github/actions/toolchain
+        with:
+          toolchain: csky
+      - name: Build ${{ matrix.label }}
+        env:
+          RUN: ${{ steps.tc.outputs.run }}
+        run: |
+          set -eu
+          $RUN make ${{ matrix.make_args }} -j"$(nproc)"
+          $RUN make ${{ matrix.make_args }} stack-check
+          ls -l build/${{ matrix.build_dir }}* 2>/dev/null || ls -l build/
+          find build -name '*.bin' -exec ls -l {} \;
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mr513-dm36-${{ matrix.label }}-${{ github.sha }}
+          path: |
+            build/**/*.bin
+          if-no-files-found: error
