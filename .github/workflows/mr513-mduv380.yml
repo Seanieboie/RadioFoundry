@@ -1,0 +1,68 @@
+# Mr513 for the TYT MD-UV380 / MD-UV390 / Retevis RT3S family.
+# Applies patches/mr513-compact.patch (the shared 160x128 Mr513 style,
+# also used by the AT-D578UV build) to this RadioFoundry fork, then builds
+# BOARD=mduv380 in both power variants. 5 W and 10 W are different images:
+# the wrong one leaves the screen dark and switches the wrong TX band
+# filter, so both are built and named separately, never merged.
+name: Mr513 MD-UV380
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - patches/mr513-compact.patch
+      - .github/workflows/mr513-mduv380.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    name: firmware (mduv380 ${{ matrix.power }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - power: 5w
+            make_args: BOARD=mduv380
+          - power: 10w
+            make_args: BOARD=mduv380 POWER=10w
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false
+          fetch-depth: 0
+      - name: Apply Mr513 compact patch
+        run: |
+          set -eu
+          echo "Applying patches/mr513-compact.patch"
+          git apply --check patches/mr513-compact.patch
+          git apply patches/mr513-compact.patch
+          git diff --stat
+          grep -q "Fork version: MR513 V2.0" core/ui/ui_menus.c
+          grep -q "UI_STYLE_MR513" core/ui/ui_svc.h
+          echo "Mr513 sentinel strings present"
+      - name: third_party submodules
+        run: tools/checkout-submodules.sh
+      - name: Toolchain (Arm)
+        id: tc
+        uses: ./.github/actions/toolchain
+        with:
+          toolchain: arm
+      - name: Build mduv380 ${{ matrix.power }}
+        env:
+          RUN: ${{ steps.tc.outputs.run }}
+        run: |
+          set -eu
+          $RUN make ${{ matrix.make_args }} -j"$(nproc)"
+          $RUN make ${{ matrix.make_args }} stack-check
+          ls -l build/mduv380* 2>/dev/null || ls -l build/
+          find build -name '*.bin' -exec ls -l {} \;
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mr513-mduv380-${{ matrix.power }}-${{ github.sha }}
+          path: |
+            build/**/*.bin
+          if-no-files-found: error
